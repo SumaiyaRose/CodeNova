@@ -1,0 +1,245 @@
+
+class Parser:
+    def __init__(self, tokens):
+        self.tokens = tokens
+        self.position = 0
+
+    def current_token(self):
+        if self.position < len(self.tokens):
+            return self.tokens[self.position]
+        return None
+
+    def match(self, value):
+        token = self.current_token()
+        if token and token["value"] == value:
+            self.position += 1
+            return True
+        return False
+
+    def match_type(self, token_type):
+        token = self.current_token()
+        if token and token["type"] == token_type:
+            self.position += 1
+            return True
+        return False
+
+    def error(self, message):
+        token = self.current_token()
+
+        if token:
+            raise SyntaxError(
+                f"{message} at line {token['line']}, "
+                f"column {token['column']}"
+            )
+
+        raise SyntaxError(f"{message} at end of input")
+
+    def skip_until(self, value):
+        while self.current_token():
+            if self.match(value):
+                return
+            self.position += 1
+
+        self.error(f"Expected '{value}'")
+
+    def declaration(self):
+        self.position += 1
+
+        if not self.match_type("IDENTIFIER"):
+            self.error("Expected a variable name")
+
+        if self.match("="):
+            self.expression()
+
+        if not self.match(";"):
+            self.error("Expected ';' after declaration")
+
+    def expression(self):
+        if not (
+            self.match_type("IDENTIFIER")
+            or self.match_type("NUMBER")
+            or self.match_type("STRING")
+            or self.match_type("CHAR")
+        ):
+            self.error("Expected a value")
+
+        while True:
+            token = self.current_token()
+
+            if token and token["type"] == "OPERATOR":
+                self.position += 1
+
+                if not (
+                    self.match_type("IDENTIFIER")
+                    or self.match_type("NUMBER")
+                    or self.match_type("STRING")
+                    or self.match_type("CHAR")
+                ):
+                    self.error("Expected a value after operator")
+            else:
+                break
+
+    def assignment(self):
+        self.position += 2
+        self.expression()
+
+        if not self.match(";"):
+            self.error("Expected ';' after assignment")
+
+    def function_declaration(self):
+        self.position += 1
+
+        if not self.match_type("IDENTIFIER"):
+            self.error("Expected function name")
+
+        if not self.match("("):
+            self.error("Expected '(' after function name")
+
+        self.skip_until(")")
+
+        if not self.match("{"):
+            self.error("Expected '{' after function declaration")
+
+    def print_statement(self):
+        token = self.current_token()
+
+        if token["value"] == "printf":
+            self.position += 1
+
+            if not self.match("("):
+                self.error("Expected '(' after printf")
+
+            self.skip_until(")")
+
+            if not self.match(";"):
+                self.error("Expected ';' after printf")
+
+        elif token["value"] == "cout":
+            self.position += 1
+
+            if not self.match("<<"):
+                self.error("Expected '<<' after cout")
+
+            while self.current_token():
+                if self.match(";"):
+                    return
+                self.position += 1
+
+            self.error("Expected ';' after cout")
+
+        elif token["value"] == "System":
+            self.position += 1
+
+            if not self.match("."):
+                self.error("Expected '.' after System")
+
+            if not self.match("out"):
+                self.error("Expected out")
+
+            if not self.match("."):
+                self.error("Expected '.' after out")
+
+            if not self.match("println") and not self.match("print"):
+                self.error("Expected println or print")
+
+            if not self.match("("):
+                self.error("Expected '('")
+
+            self.skip_until(")")
+
+            if not self.match(";"):
+                self.error("Expected ';' after print statement")
+
+    def if_statement(self):
+        self.position += 1
+
+        if not self.match("("):
+            self.error("Expected '(' after if")
+
+        self.skip_until(")")
+
+        if not self.match("{"):
+            self.error("Expected '{' after if condition")
+
+    def parse(self):
+        while self.current_token():
+            token = self.current_token()
+            value = token["value"]
+
+            if token["type"] == "PREPROCESSOR":
+                self.position += 1
+
+            elif value == "using":
+                self.position += 1
+
+                if not self.match("namespace"):
+                    self.error("Expected namespace")
+
+                if not self.match_type("IDENTIFIER"):
+                    self.error("Expected namespace name")
+
+                if not self.match(";"):
+                    self.error("Expected ';' after namespace")
+
+            elif value == "class":
+                self.position += 1
+
+                if not self.match_type("IDENTIFIER"):
+                    self.error("Expected class name")
+
+                if not self.match("{"):
+                    self.error("Expected '{' after class name")
+
+            elif value in ("public", "private", "protected", "static"):
+                self.position += 1
+
+                if self.match(":"):
+                    continue
+
+            elif value in (
+                "int", "float", "double", "char",
+                "bool", "void", "String"
+            ):
+                if (
+                    self.position + 2 < len(self.tokens)
+                    and self.tokens[self.position + 2]["value"] == "("
+                ):
+                    self.function_declaration()
+                else:
+                    self.declaration()
+
+            elif value == "if":
+                self.if_statement()
+
+            elif value == "else":
+                self.position += 1
+
+                if not self.match("{"):
+                    self.error("Expected '{' after else")
+
+            elif value in ("printf", "cout", "System"):
+                self.print_statement()
+
+            elif value == "return":
+                self.position += 1
+
+                if not self.match(";"):
+                    self.expression()
+
+                    if not self.match(";"):
+                        self.error("Expected ';' after return")
+
+            elif value in ("{", "}"):
+                self.position += 1
+
+            elif (
+                token["type"] == "IDENTIFIER"
+                and self.position + 1 < len(self.tokens)
+                and self.tokens[self.position + 1]["value"] == "="
+            ):
+                self.assignment()
+
+            else:
+                self.error("Unexpected token")
+
+        return "Syntax analysis successful!"
