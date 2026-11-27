@@ -3,7 +3,6 @@ import ast
 import operator
 
 
-# Supported arithmetic operations
 OPERATORS = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
@@ -18,13 +17,11 @@ class CodeOptimizer:
 
     def evaluate_expression(self, node):
 
-        # Check whether the value is a number
         if isinstance(node, ast.Constant):
             if type(node.value) in (int, float):
                 return node.value
             return None
 
-        # Handle arithmetic expressions
         if isinstance(node, ast.BinOp):
             operation = OPERATORS.get(type(node.op))
 
@@ -38,7 +35,13 @@ class CodeOptimizer:
                 return None
 
             try:
-                return operation(left, right)
+                result = operation(left, right)
+
+                if isinstance(result, float) and not result.is_integer():
+                    return result
+
+                return result
+
             except (ZeroDivisionError, OverflowError):
                 return None
 
@@ -64,13 +67,34 @@ class CodeOptimizer:
 
         for instruction in intermediate_code:
 
+            instruction = instruction.strip()
+
+            # Preserve labels
+            if instruction.endswith(":"):
+                optimized_code.append(instruction)
+                continue
+
+            # Preserve conditional jumps
+            if instruction.startswith("IF_FALSE "):
+                optimized_code.append(instruction)
+                continue
+
+            # Preserve unconditional jumps
+            if instruction.startswith("GOTO "):
+                optimized_code.append(instruction)
+                continue
+
+            # Preserve print instructions
+            if instruction.startswith("PRINT "):
+                optimized_code.append(instruction)
+                continue
+
+            # Optimize assignments
             if "=" in instruction:
                 variable, expression = instruction.split("=", 1)
 
-                expression = expression.strip()
-
                 optimized_expression = self.fold_constants(
-                    expression
+                    expression.strip()
                 )
 
                 optimized_code.append(

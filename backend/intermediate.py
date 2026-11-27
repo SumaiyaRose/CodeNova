@@ -1,110 +1,388 @@
 
 class IntermediateCodeGenerator:
+
+    DATA_TYPES = {
+        "int", "float", "double", "char",
+        "bool", "String", "string", "void"
+    }
+
     def __init__(self, tokens):
         self.tokens = tokens
         self.intermediate_code = []
         self.temp_count = 1
+        self.label_count = 1
+        self.position = 0
 
     def new_temp(self):
         temp = f"t{self.temp_count}"
         self.temp_count += 1
         return temp
 
-    def generate(self):
-        i = 0
+    def new_label(self):
+        label = f"L{self.label_count}"
+        self.label_count += 1
+        return label
 
-        while i < len(self.tokens):
-            token = self.tokens[i]
-            value = token["value"]
+    def current(self):
+        if self.position < len(self.tokens):
+            return self.tokens[self.position]["value"]
+        return None
 
-            # Skip class and method structure
-            if value == "class":
-                i += 2
-                continue
+    def value(self, position=None):
+        if position is None:
+            position = self.position
 
-            if value in ("public", "private", "protected", "static"):
-                i += 1
-                continue
+        if 0 <= position < len(self.tokens):
+            return self.tokens[position]["value"]
 
-            # Skip method declarations and their parameters
-            if (
-                value in (
-                    "int", "float", "double", "char",
-                    "bool", "void", "String"
-                )
-                and i + 2 < len(self.tokens)
-                and self.tokens[i + 1]["type"] == "IDENTIFIER"
-                and self.tokens[i + 2]["value"] == "("
-            ):
-                i += 3
-                depth = 1
+        return None
 
-                while i < len(self.tokens) and depth > 0:
-                    if self.tokens[i]["value"] == "(":
-                        depth += 1
-                    elif self.tokens[i]["value"] == ")":
-                        depth -= 1
-                    i += 1
+    def match(self, expected):
+        if self.current() == expected:
+            self.position += 1
+            return True
+        return False
 
-                continue
+    def read_group(self):
+        if not self.match("("):
+            return []
 
-            # Variable declarations
-            if value in (
-                "int", "float", "double", "char",
-                "bool", "String"
-            ):
-                if i + 1 >= len(self.tokens):
+        result = []
+        depth = 1
+
+        while self.position < len(self.tokens) and depth > 0:
+            token = self.tokens[self.position]["value"]
+            self.position += 1
+
+            if token == "(":
+                depth += 1
+            elif token == ")":
+                depth -= 1
+
+                if depth == 0:
                     break
 
-                variable = self.tokens[i + 1]["value"]
-                i += 2
+            result.append(token)
 
-                if i < len(self.tokens) and self.tokens[i]["value"] == "=":
-                    i += 1
-                    expression = []
+        return result
 
-                    while i < len(self.tokens) and self.tokens[i]["value"] != ";":
-                        expression.append(self.tokens[i]["value"])
-                        i += 1
+    def read_until_semicolon(self):
+        result = []
+        depth = 0
 
-                    temp = self.new_temp()
+        while self.position < len(self.tokens):
+            token = self.current()
 
+            if token == ";" and depth == 0:
+                self.position += 1
+                break
+
+            if token == "(":
+                depth += 1
+            elif token == ")":
+                depth -= 1
+
+            result.append(token)
+            self.position += 1
+
+        return result
+
+    def expression_text(self, tokens):
+        return " ".join(tokens).strip()
+
+    def make_assignment(self, variable, expression):
+        expression = self.expression_text(expression)
+
+        if not expression:
+            return
+
+        temp = self.new_temp()
+
+        self.intermediate_code.append(
+            f"{temp} = {expression}"
+        )
+
+        self.intermediate_code.append(
+            f"{variable} = {temp}"
+        )
+
+    def parse_declaration(self):
+        self.position += 1  # Skip data type
+
+        if self.position >= len(self.tokens):
+            return
+
+        variable = self.current()
+
+        if variable is None:
+            return
+
+        self.position += 1
+
+        if self.match("="):
+            expression = self.read_until_semicolon()
+            self.make_assignment(variable, expression)
+
+        else:
+            self.read_until_semicolon()
+
+    def parse_assignment(self):
+        variable = self.current()
+        self.position += 1
+
+        if not self.match("="):
+            return
+
+        expression = self.read_until_semicolon()
+        self.make_assignment(variable, expression)
+
+    def parse_print(self):
+
+        # C++ cout
+        if self.current() == "cout":
+            self.position += 1
+            parts = []
+
+            while self.current() == "<<":
+                self.position += 1
+
+                part = []
+
+                while (
+                    self.position < len(self.tokens)
+                    and self.current() not in ("<<", ";")
+                ):
+                    part.append(self.current())
+                    self.position += 1
+
+                if part:
+                    parts.append(part)
+
+            self.match(";")
+
+            for part in parts:
+                text = self.expression_text(part)
+
+                if text == "endl":
                     self.intermediate_code.append(
-                        f"{temp} = {' '.join(expression)}"
+                        'PRINT "\\n"'
+                    )
+                else:
+                    self.intermediate_code.append(
+                        f"PRINT {text}"
                     )
 
+            return
+
+        # C printf
+        if self.current() == "printf":
+            self.position += 1
+            arguments = self.read_group()
+            self.match(";")
+
+            self.intermediate_code.append(
+                f"PRINT {self.expression_text(arguments)}"
+            )
+            return
+
+        # Java System.out.print / println
+        if self.current() == "System":
+            self.position += 1
+
+            # Skip .out.
+            while self.position < len(self.tokens):
+                if self.current() in ("print", "println"):
+                    break
+                self.position += 1
+
+            print_type = self.current()
+
+            if print_type in ("print", "println"):
+                self.position += 1
+
+                arguments = self.read_group()
+                self.match(";")
+
+                self.intermediate_code.append(
+                    f"PRINT {self.expression_text(arguments)}"
+                )
+
+                if print_type == "println":
                     self.intermediate_code.append(
-                        f"{variable} = {temp}"
+                        'PRINT "\\n"'
                     )
 
+            return
+
+    def parse_block(self):
+        if not self.match("{"):
+            return
+
+        self.parse_sequence(stop_at_brace=True)
+        self.match("}")
+
+    def parse_if(self):
+        self.position += 1
+
+        condition = self.read_group()
+        condition_text = self.expression_text(condition)
+
+        false_label = self.new_label()
+        end_label = self.new_label()
+
+        self.intermediate_code.append(
+            f"IF_FALSE {condition_text} GOTO {false_label}"
+        )
+
+        if self.current() == "{":
+            self.parse_block()
+        else:
+            self.parse_sequence(stop_at_brace=False, single_statement=True)
+
+        if self.match("else"):
+            self.intermediate_code.append(
+                f"GOTO {end_label}"
+            )
+
+            self.intermediate_code.append(
+                f"{false_label}:"
+            )
+
+            if self.current() == "{":
+                self.parse_block()
+            else:
+                self.parse_sequence(
+                    stop_at_brace=False,
+                    single_statement=True
+                )
+
+            self.intermediate_code.append(
+                f"{end_label}:"
+            )
+
+        else:
+            self.intermediate_code.append(
+                f"{false_label}:"
+            )
+
+    def parse_function(self):
+        # Skip return type and function name
+        self.position += 2
+
+        # Skip function parameters
+        self.read_group()
+
+        if self.current() == "{":
+            self.parse_block()
+
+    def skip_statement(self):
+        self.read_until_semicolon()
+
+    def parse_sequence(
+        self,
+        stop_at_brace=False,
+        single_statement=False
+    ):
+        while self.position < len(self.tokens):
+
+            token = self.current()
+
+            if token is None:
+                break
+
+            if token == "}":
+                if stop_at_brace:
+                    break
+
+                self.position += 1
                 continue
 
-            # Variable assignments
-            if (
-                token["type"] == "IDENTIFIER"
-                and i + 1 < len(self.tokens)
-                and self.tokens[i + 1]["value"] == "="
+            if token == ";":
+                self.position += 1
+                continue
+
+            if token == "#":
+                self.position += 1
+                continue
+
+            # Preprocessor directives
+            if self.tokens[self.position].get("type") == "PREPROCESSOR":
+                self.position += 1
+                continue
+
+            # C++ namespace
+            if token == "using":
+                self.skip_statement()
+
+            # Class declaration
+            elif token == "class":
+                self.position += 1
+
+                while (
+                    self.position < len(self.tokens)
+                    and self.current() != "{"
+                ):
+                    self.position += 1
+
+                if self.current() == "{":
+                    self.position += 1
+                    self.parse_sequence(stop_at_brace=True)
+                    self.match("}")
+
+            # Conditional statement
+            elif token == "if":
+                self.parse_if()
+
+            # Print statements
+            elif token in ("cout", "printf", "System"):
+                self.parse_print()
+
+            # Return statement
+            elif token == "return":
+                self.skip_statement()
+
+            # Opening block
+            elif token == "{":
+                self.parse_block()
+
+            # Access modifiers and Java modifiers
+            elif token in (
+                "public", "private", "protected",
+                "static", "final"
             ):
-                variable = value
-                i += 2
-                expression = []
+                self.position += 1
 
-                while i < len(self.tokens) and self.tokens[i]["value"] != ";":
-                    expression.append(self.tokens[i]["value"])
-                    i += 1
+            # Variable declaration or function
+            elif token in self.DATA_TYPES:
 
-                temp = self.new_temp()
+                if (
+                    self.position + 2 < len(self.tokens)
+                    and self.tokens[self.position + 2]["value"] == "("
+                ):
+                    self.parse_function()
 
-                self.intermediate_code.append(
-                    f"{temp} = {' '.join(expression)}"
-                )
+                else:
+                    self.parse_declaration()
 
-                self.intermediate_code.append(
-                    f"{variable} = {temp}"
-                )
+            # Variable assignment
+            elif (
+                self.position + 1 < len(self.tokens)
+                and self.tokens[self.position + 1]["value"] == "="
+            ):
+                self.parse_assignment()
 
-                continue
+            else:
+                self.position += 1
 
-            i += 1
+            if single_statement:
+                break
+
+    def generate(self):
+        self.position = 0
+        self.intermediate_code = []
+        self.temp_count = 1
+        self.label_count = 1
+
+        self.parse_sequence()
 
         return self.intermediate_code

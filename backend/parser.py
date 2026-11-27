@@ -3,6 +3,7 @@ class Parser:
     def __init__(self, tokens):
         self.tokens = tokens
         self.position = 0
+        self.brace_depth = 0
 
     def current_token(self):
         if self.position < len(self.tokens):
@@ -11,16 +12,20 @@ class Parser:
 
     def match(self, value):
         token = self.current_token()
+
         if token and token["value"] == value:
             self.position += 1
             return True
+
         return False
 
     def match_type(self, token_type):
         token = self.current_token()
+
         if token and token["type"] == token_type:
             self.position += 1
             return True
+
         return False
 
     def error(self, message):
@@ -34,13 +39,103 @@ class Parser:
 
         raise SyntaxError(f"{message} at end of input")
 
+    def skip_balanced(self, opening, closing):
+        if not self.match(opening):
+            self.error(f"Expected '{opening}'")
+
+        depth = 1
+
+        while self.current_token() and depth > 0:
+            value = self.current_token()["value"]
+
+            if value == opening:
+                depth += 1
+            elif value == closing:
+                depth -= 1
+
+            self.position += 1
+
+        if depth != 0:
+            self.error(f"Expected '{closing}'")
+
     def skip_until(self, value):
+        depth = 0
+
         while self.current_token():
-            if self.match(value):
+            current = self.current_token()["value"]
+
+            if current == value and depth == 0:
+                self.position += 1
                 return
+
+            if current == "(":
+                depth += 1
+            elif current == ")":
+                depth -= 1
+
             self.position += 1
 
         self.error(f"Expected '{value}'")
+
+    # Read a single value, including unary + and -
+    def parse_value(self):
+        token = self.current_token()
+
+        if not token:
+            self.error("Expected a value")
+
+        # Unary plus or minus
+        if token["value"] in ("+", "-"):
+            self.position += 1
+
+            if not self.current_token():
+                self.error("Expected a value after unary operator")
+
+            self.parse_value()
+            return
+
+        # Parenthesized expression
+        if token["value"] == "(":
+            self.position += 1
+            self.expression()
+
+            if not self.match(")"):
+                self.error("Expected ')'")
+
+            return
+
+        # Normal value
+        if token["type"] in (
+            "IDENTIFIER",
+            "NUMBER",
+            "STRING",
+            "CHAR"
+        ):
+            self.position += 1
+            return
+
+        self.error("Expected a value")
+
+    # Parse arithmetic expressions
+    def expression(self):
+        self.parse_value()
+
+        while True:
+            token = self.current_token()
+
+            if not token:
+                break
+
+            operator = token["value"]
+
+            if (
+                token["type"] == "OPERATOR"
+                and operator in ("+", "-", "*", "/", "%")
+            ):
+                self.position += 1
+                self.parse_value()
+            else:
+                break
 
     def declaration(self):
         self.position += 1
@@ -54,33 +149,9 @@ class Parser:
         if not self.match(";"):
             self.error("Expected ';' after declaration")
 
-    def expression(self):
-        if not (
-            self.match_type("IDENTIFIER")
-            or self.match_type("NUMBER")
-            or self.match_type("STRING")
-            or self.match_type("CHAR")
-        ):
-            self.error("Expected a value")
-
-        while True:
-            token = self.current_token()
-
-            if token and token["type"] == "OPERATOR":
-                self.position += 1
-
-                if not (
-                    self.match_type("IDENTIFIER")
-                    or self.match_type("NUMBER")
-                    or self.match_type("STRING")
-                    or self.match_type("CHAR")
-                ):
-                    self.error("Expected a value after operator")
-            else:
-                break
-
     def assignment(self):
         self.position += 2
+
         self.expression()
 
         if not self.match(";"):
@@ -92,10 +163,7 @@ class Parser:
         if not self.match_type("IDENTIFIER"):
             self.error("Expected function name")
 
-        if not self.match("("):
-            self.error("Expected '(' after function name")
-
-        self.skip_until(")")
+        self.skip_balanced("(", ")")
 
         if not self.match("{"):
             self.error("Expected '{' after function declaration")
@@ -105,11 +173,7 @@ class Parser:
 
         if token["value"] == "printf":
             self.position += 1
-
-            if not self.match("("):
-                self.error("Expected '(' after printf")
-
-            self.skip_until(")")
+            self.skip_balanced("(", ")")
 
             if not self.match(";"):
                 self.error("Expected ';' after printf")
@@ -123,6 +187,7 @@ class Parser:
             while self.current_token():
                 if self.match(";"):
                     return
+
                 self.position += 1
 
             self.error("Expected ';' after cout")
@@ -142,10 +207,7 @@ class Parser:
             if not self.match("println") and not self.match("print"):
                 self.error("Expected println or print")
 
-            if not self.match("("):
-                self.error("Expected '('")
-
-            self.skip_until(")")
+            self.skip_balanced("(", ")")
 
             if not self.match(";"):
                 self.error("Expected ';' after print statement")
@@ -156,7 +218,7 @@ class Parser:
         if not self.match("("):
             self.error("Expected '(' after if")
 
-        self.skip_until(")")
+        self.skip_balanced("(", ")")
 
         if not self.match("{"):
             self.error("Expected '{' after if condition")
@@ -190,18 +252,29 @@ class Parser:
                 if not self.match("{"):
                     self.error("Expected '{' after class name")
 
-            elif value in ("public", "private", "protected", "static"):
+            elif value in (
+                "public",
+                "private",
+                "protected",
+                "static"
+            ):
                 self.position += 1
 
                 if self.match(":"):
                     continue
 
             elif value in (
-                "int", "float", "double", "char",
-                "bool", "void", "String"
+                "int",
+                "float",
+                "double",
+                "char",
+                "bool",
+                "void",
+                "String"
             ):
                 if (
                     self.position + 2 < len(self.tokens)
+                    and self.tokens[self.position + 1]["type"] == "IDENTIFIER"
                     and self.tokens[self.position + 2]["value"] == "("
                 ):
                     self.function_declaration()
@@ -229,7 +302,10 @@ class Parser:
                     if not self.match(";"):
                         self.error("Expected ';' after return")
 
-            elif value in ("{", "}"):
+            elif value == "{":
+                self.position += 1
+
+            elif value == "}":
                 self.position += 1
 
             elif (

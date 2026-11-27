@@ -1,7 +1,13 @@
 
 DATA_TYPES = {
     "int", "float", "double", "char",
-    "bool", "String"
+    "bool", "String", "string"
+}
+
+BUILT_IN_IDENTIFIERS = {
+    "cout", "cin", "endl", "printf", "scanf",
+    "System", "out", "print", "println",
+    "main", "std"
 }
 
 
@@ -27,12 +33,11 @@ class SemanticAnalyzer:
     def check_expression(self, start, end):
         for token in self.tokens[start:end]:
             if token["type"] == "IDENTIFIER":
-                self.check_variable(token)
+                if token["value"] not in BUILT_IN_IDENTIFIERS:
+                    self.check_variable(token)
 
     def skip_method(self, position):
-        # Skip method name and opening parenthesis
         position += 2
-
         depth = 1
 
         while position < len(self.tokens) and depth > 0:
@@ -54,17 +59,20 @@ class SemanticAnalyzer:
             token = self.tokens[i]
             value = token["value"]
 
-            # Handle function or method declarations
-            if (
-                value in DATA_TYPES or value == "void"
-            ) and i + 2 < len(self.tokens):
+            # Skip preprocessor directives
+            if token["type"] == "PREPROCESSOR":
+                i += 1
+                continue
 
-                if (
-                    self.tokens[i + 1]["type"] == "IDENTIFIER"
-                    and self.tokens[i + 2]["value"] == "("
-                ):
-                    i = self.skip_method(i + 1)
-                    continue
+            # Handle function declarations
+            if (
+                (value in DATA_TYPES or value == "void")
+                and i + 2 < len(self.tokens)
+                and self.tokens[i + 1]["type"] == "IDENTIFIER"
+                and self.tokens[i + 2]["value"] == "("
+            ):
+                i = self.skip_method(i + 1)
+                continue
 
             # Handle variable declarations
             if value in DATA_TYPES:
@@ -88,8 +96,11 @@ class SemanticAnalyzer:
                 self.symbol_table[name] = value
                 i += 2
 
-                # Check initialized variables
-                if i < len(self.tokens) and self.tokens[i]["value"] == "=":
+                # Check initialization expression
+                if (
+                    i < len(self.tokens)
+                    and self.tokens[i]["value"] == "="
+                ):
                     i += 1
                     start = i
 
@@ -109,7 +120,8 @@ class SemanticAnalyzer:
                 and i + 1 < len(self.tokens)
                 and self.tokens[i + 1]["value"] == "="
             ):
-                self.check_variable(token)
+                if value not in BUILT_IN_IDENTIFIERS:
+                    self.check_variable(token)
 
                 i += 2
                 start = i
@@ -121,8 +133,42 @@ class SemanticAnalyzer:
                     i += 1
 
                 self.check_expression(start, i)
-
                 continue
+
+            # Handle print statements: cout, printf, System.out.print
+            if value in {"cout", "printf", "print", "println"}:
+                start = i + 1
+
+                while (
+                    i < len(self.tokens)
+                    and self.tokens[i]["value"] != ";"
+                ):
+                    i += 1
+
+                self.check_expression(start, i)
+                i += 1
+                continue
+
+            # Handle if conditions
+            if value == "if" and i + 1 < len(self.tokens):
+                if self.tokens[i + 1]["value"] == "(":
+                    start = i + 2
+                    j = start
+                    depth = 1
+
+                    while j < len(self.tokens) and depth > 0:
+                        current = self.tokens[j]["value"]
+
+                        if current == "(":
+                            depth += 1
+                        elif current == ")":
+                            depth -= 1
+
+                        j += 1
+
+                    self.check_expression(start, j - 1)
+                    i = j
+                    continue
 
             i += 1
 
